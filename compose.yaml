@@ -1,0 +1,86 @@
+x-turnix-image: &turnix-image "ghcr.io/strigonix/turnix:${TURNIX_VERSION:?set TURNIX_VERSION}"
+
+services:
+  db:
+    image: mariadb:13.1
+    restart: unless-stopped
+    env_file:
+      - .env.mariadb
+    volumes:
+      - mariadb_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+
+  turnix-migrate:
+    image: *turnix-image
+    restart: "no"
+    command: ["migrate"]
+    env_file:
+      - .env.turnix-migrate
+    volumes:
+      - boe_migrations:/var/lib/turnix/migrations
+    depends_on:
+      db:
+        condition: service_healthy
+
+  turnix:
+    image: *turnix-image
+    restart: unless-stopped
+    env_file:
+      - .env.turnix
+    volumes:
+      - boe_migrations:/var/lib/turnix/migrations
+    ports:
+      - "127.0.0.1:${TURNIX_PUBLISHED_PORT:-8000}:8000"
+    depends_on:
+      turnix-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    stop_grace_period: 60s
+
+  turnix-admin:
+    image: "ghcr.io/strigonix/turnix-admin:${TURNIX_ADMIN_VERSION:?set TURNIX_ADMIN_VERSION}"
+    restart: unless-stopped
+    env_file:
+      - .env.turnix-admin
+    ports:
+      - "127.0.0.1:${TURNIX_ADMIN_PUBLISHED_PORT:-8010}:8010"
+    depends_on:
+      turnix-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/health/live', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  turnix-boe-publisher:
+    profiles: [boe-publisher]
+    image: "local/turnix-boe-publisher:${TURNIX_VERSION:?set TURNIX_VERSION}"
+    build:
+      context: ./publisher
+      args:
+        TURNIX_BASE: *turnix-image
+    restart: unless-stopped
+    env_file:
+      - path: .env.turnix-publisher
+        required: false
+    volumes:
+      - boe_migrations:/var/lib/turnix/migrations:ro
+      - ${TURNIX_PUBLISHER_APP_KEY:-./secrets/github-app.pem}:/run/secrets/github-app.pem:ro
+      - ${TURNIX_PUBLISHER_SIGNING_KEY:-./secrets/git-signing-key}:/run/secrets/git-signing-key:ro
+    depends_on:
+      turnix:
+        condition: service_healthy
+
+volumes:
+  mariadb_data:
+  boe_migrations:
+    name: "${TURNIX_MIGRATIONS_VOLUME:-${COMPOSE_PROJECT_NAME}_boe_migrations}"

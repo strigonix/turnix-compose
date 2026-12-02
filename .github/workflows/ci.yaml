@@ -1,0 +1,107 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [development, main]
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compose-ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  codeql:
+    uses: ./.github/workflows/codeql.yaml
+    permissions:
+      contents: read
+      security-events: write
+
+  verify:
+    name: Validate the Compose repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Validate the pull request route
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.base_ref }}
+          HEAD: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          RELEASE_APP: ${{ vars.TURNIX_RELEASE_APP_LOGIN }}
+        run: |
+          case "$BASE:$HEAD" in
+            development:feature/?*) ;;
+            main:release/?*)
+              test "$HEAD_REPO" = "$GITHUB_REPOSITORY"
+              test -n "$RELEASE_APP" && test "${AUTHOR,,}" = "${RELEASE_APP,,}" || exit 1
+              ;;
+            main:hotfix/?*) test "$HEAD_REPO" = "$GITHUB_REPOSITORY" ;;
+            *) echo "Use feature/* to development and release/* or hotfix/* to main."; exit 1 ;;
+          esac
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify release version and changelog
+        env:
+          BASE: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          RELEASE_REF: ${{ github.head_ref }}
+          RELEASE_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ "$BASE" == main ]]; then
+            if [[ "$RELEASE_REF" == release/* ]]; then
+              python3 scripts/promote_release.py validate "$RELEASE_REF" "$RELEASE_HEAD" --main "$BASE_SHA"
+            fi
+            python3 scripts/check_release.py --base "$BASE_SHA" --require-final-changelog
+          elif [[ "$BASE" == development ]]; then
+            python3 scripts/check_release.py
+            python3 scripts/promote_release.py preview HEAD
+          else
+            python3 scripts/check_release.py --require-final-changelog
+          fi
+      - name: Validate Compose and publisher syntax
+        run: |
+          unset COMPOSE_PROFILES
+          cp .env.example .env
+          cp .env.mariadb.example .env.mariadb
+          cp .env.turnix-publisher.example .env.turnix-publisher
+          cp .env.turnix.example .env.turnix
+          cp .env.turnix-migrate.example .env.turnix-migrate
+          cp .env.turnix-admin.example .env.turnix-admin
+          compose=(docker compose --env-file .env --env-file versions.env.example)
+          "${compose[@]}" config --quiet
+          services=$("${compose[@]}" config --services | LC_ALL=C sort)
+          diff -u <(printf '%s\n' db turnix turnix-admin turnix-migrate) - <<< "$services"
+          printf '\nCOMPOSE_PROFILES=boe-publisher\n' >> .env
+          "${compose[@]}" config --quiet
+          services=$("${compose[@]}" config --services | LC_ALL=C sort)
+          diff -u <(printf '%s\n' db turnix turnix-admin turnix-boe-publisher turnix-migrate) - <<< "$services"
+          python3 -m compileall -q publisher scripts tests
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: 0.13.7
+      - name: Test release and deployment checks
+        run: uvx --from pytest==9.2.0 pytest -q
+      - name: Smoke-test the public stack
+        run: python3 tests/smoke_release_stack.py
+
+  required:
+    name: Required checks
+    if: always()
+    needs: [verify, codeql]
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - env:
+          VERIFY: ${{ needs.verify.result }}
+          CODEQL: ${{ needs.codeql.result }}
+        run: test "$VERIFY:$CODEQL" = success:success
