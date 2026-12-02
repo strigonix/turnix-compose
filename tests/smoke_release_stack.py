@@ -51,6 +51,7 @@ def smoke(directory: Path) -> None:
         TURNIX_ADMIN_DB_USER="turnix_admin",
         TURNIX_ADMIN_DB_PASSWORD=admin,
         TURNIX_ADMIN_HOST="0.0.0.0",
+        TURNIX_ADMIN_SECURE_COOKIE="true",
         TURNIX_ADMIN_USERNAME="admin",
         TURNIX_ADMIN_PASSWORD=login,
     )
