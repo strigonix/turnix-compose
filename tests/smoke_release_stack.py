@@ -4,7 +4,7 @@ import os
 import secrets
 import subprocess
 from pathlib import Path
-from shutil import copyfile
+from shutil import copyfile, copytree
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -12,14 +12,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def smoke(directory: Path) -> None:
     project = f"turnix-release-smoke-{secrets.token_hex(5)}"
-    root, runtime, migration, admin, login = (secrets.token_hex(24) for _ in range(5))
+    root, migration, admin, login, publisher = (secrets.token_hex(24) for _ in range(5))
+    runtime = secrets.token_hex(24) + "$# with spaces"
     env = {
         key: value
         for key, value in os.environ.items()
         if not key.startswith(("TURNIX_", "COMPOSE_"))
     }
-    env["MYSQL_PWD"] = root
     copyfile(ROOT / "compose.yaml", directory / "compose.yaml")
+    copytree(ROOT / "bootstrap", directory / "bootstrap")
     copyfile(ROOT / "versions.env.example", directory / "versions.env")
 
     def configure(name: str, **values: str) -> None:
@@ -34,7 +35,7 @@ def smoke(directory: Path) -> None:
         TURNIX_DB_HOST="db",
         TURNIX_DB_NAME="turnix",
         TURNIX_DB_USER="turnix",
-        TURNIX_DB_PASSWORD=runtime,
+        TURNIX_DB_PASSWORD=f"'{runtime}'",
         TURNIX_AUTO_INGEST="false",
     )
     configure(
@@ -55,8 +56,15 @@ def smoke(directory: Path) -> None:
         TURNIX_ADMIN_USERNAME="admin",
         TURNIX_ADMIN_PASSWORD=login,
     )
+    configure(
+        ".env.turnix-publisher",
+        TURNIX_DB_HOST="db",
+        TURNIX_DB_NAME="turnix",
+        TURNIX_DB_USER="turnix_publisher_reader",
+        TURNIX_DB_PASSWORD=publisher,
+    )
 
-    def compose(*args: str, sql: str | None = None, required: bool = True) -> None:
+    def compose(*args: str, required: bool = True) -> None:
         subprocess.run(
             [
                 "docker",
@@ -71,36 +79,16 @@ def smoke(directory: Path) -> None:
             ],
             cwd=directory,
             env=env,
-            input=sql,
             text=True,
             check=required,
         )
 
-    def db(sql: str) -> None:
-        compose("exec", "-T", "-e", "MYSQL_PWD", "db", "mariadb", "-uroot", "turnix", sql=sql)
-
     try:
         compose("pull", "db", "turnix", "turnix-admin")
-        compose("up", "-d", "--wait", "--wait-timeout", "120", "db")
-        db(f"""
-CREATE USER 'turnix'@'%' IDENTIFIED BY '{runtime}';
-GRANT SELECT, INSERT, UPDATE, DELETE ON turnix.* TO 'turnix'@'%';
-CREATE USER 'turnix_migrator'@'%' IDENTIFIED BY '{migration}';
-GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, CREATE VIEW, DROP
-  ON turnix.* TO 'turnix_migrator'@'%';
-""")
-        compose("up", "-d", "--wait", "--wait-timeout", "180", "turnix")
-        db(f"""
-CREATE USER 'turnix_admin'@'%' IDENTIFIED BY '{admin}';
-GRANT SELECT (id, label, role, created_at_utc, revoked_at_utc, latest_request_utc),
-  INSERT (label, role, created_at_utc, token_sha256), UPDATE (revoked_at_utc)
-  ON turnix.api_tokens TO 'turnix_admin'@'%';
-GRANT SELECT, UPDATE (resolved_at_utc, resolution_note)
-  ON turnix.boe_update_failures TO 'turnix_admin'@'%';
-GRANT SELECT ON turnix.turnix_schema TO 'turnix_admin'@'%';
-GRANT SELECT ON turnix.turnix_operations TO 'turnix_admin'@'%';
-""")
-        compose("up", "-d", "--wait", "--wait-timeout", "120", "turnix-admin")
+        compose("up", "-d", "--wait", "--wait-timeout", "180")
+        compose("--profile", "boe-publisher", "run", "--rm", "turnix-publisher-db-provision")
+        compose("run", "--rm", "--no-deps", "turnix-db-provision")
+        compose("run", "--rm", "--no-deps", "turnix-admin-db-provision")
         for service, port in (("turnix", 8000), ("turnix-admin", 8010)):
             compose(
                 "exec",
@@ -114,7 +102,7 @@ GRANT SELECT ON turnix.turnix_operations TO 'turnix_admin'@'%';
                 f"http://127.0.0.1:{port}/health/ready",
             )
     finally:
-        compose("down", "--volumes", "--remove-orphans", required=False)
+        compose("--profile", "boe-publisher", "down", "--volumes", "--remove-orphans", required=False)
 
 
 if __name__ == "__main__":

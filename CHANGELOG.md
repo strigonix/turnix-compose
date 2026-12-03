@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.2 — 2026-12-03
+
+### Fixed
+
+- Provision MariaDB service accounts and grants during Compose startup using
+  their existing environment files, with Admin grants applied after migration.
+
 ## 0.5.1 — 2026-12-03
 
 ### Fixed

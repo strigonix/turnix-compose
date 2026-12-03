@@ -1,18 +1,41 @@
 x-turnix-image: &turnix-image "ghcr.io/strigonix/turnix:${TURNIX_VERSION:?set TURNIX_VERSION}"
 
+x-db-provisioner: &db-provisioner
+  image: *turnix-image
+  restart: "no"
+  network_mode: none
+  entrypoint: ["/app/.venv/bin/python", "/run/turnix/provision_accounts.py"]
+  volumes:
+    - mariadb_socket:/run/mysqld:ro
+    - ./bootstrap/provision_accounts.py:/run/turnix/provision_accounts.py:ro
+
 services:
   db:
     image: mariadb:13.1
     restart: unless-stopped
     env_file:
       - .env.mariadb
+    environment:
+      MARIADB_ROOT_HOST: localhost
     volumes:
       - mariadb_data:/var/lib/mysql
+      - mariadb_socket:/run/mysqld
     healthcheck:
       test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
       interval: 5s
       timeout: 4s
       retries: 15
+
+  turnix-db-provision:
+    <<: *db-provisioner
+    command: ["turnix"]
+    env_file:
+      - .env.mariadb
+      - .env.turnix
+      - .env.turnix-migrate
+    depends_on:
+      db:
+        condition: service_healthy
 
   turnix-migrate:
     image: *turnix-image
@@ -23,8 +46,8 @@ services:
     volumes:
       - boe_migrations:/var/lib/turnix/migrations
     depends_on:
-      db:
-        condition: service_healthy
+      turnix-db-provision:
+        condition: service_completed_successfully
 
   turnix:
     image: *turnix-image
@@ -45,6 +68,16 @@ services:
       retries: 5
     stop_grace_period: 60s
 
+  turnix-admin-db-provision:
+    <<: *db-provisioner
+    command: ["admin"]
+    env_file:
+      - .env.mariadb
+      - .env.turnix-admin
+    depends_on:
+      turnix-migrate:
+        condition: service_completed_successfully
+
   turnix-admin:
     image: "ghcr.io/strigonix/turnix-admin:${TURNIX_ADMIN_VERSION:?set TURNIX_ADMIN_VERSION}"
     restart: unless-stopped
@@ -53,13 +86,24 @@ services:
     ports:
       - "127.0.0.1:${TURNIX_ADMIN_PUBLISHED_PORT:-8010}:8010"
     depends_on:
-      turnix-migrate:
+      turnix-admin-db-provision:
         condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "/app/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/health/live', timeout=3)"]
       interval: 10s
       timeout: 5s
       retries: 5
+
+  turnix-publisher-db-provision:
+    <<: *db-provisioner
+    command: ["publisher"]
+    profiles: [boe-publisher]
+    env_file:
+      - .env.mariadb
+      - .env.turnix-publisher
+    depends_on:
+      turnix-migrate:
+        condition: service_completed_successfully
 
   turnix-boe-publisher:
     profiles: [boe-publisher]
@@ -79,8 +123,11 @@ services:
     depends_on:
       turnix:
         condition: service_healthy
+      turnix-publisher-db-provision:
+        condition: service_completed_successfully
 
 volumes:
   mariadb_data:
+  mariadb_socket:
   boe_migrations:
     name: "${TURNIX_MIGRATIONS_VOLUME:-${COMPOSE_PROJECT_NAME}_boe_migrations}"
