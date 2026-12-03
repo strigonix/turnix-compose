@@ -46,3 +46,27 @@ jobs:
             gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
               -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA" --silent
           fi
+
+  cleanup:
+    name: Remove merged release branch
+    needs: tag
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    environment: protected-merge
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Authenticate the release App
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.TURNIX_MERGE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.TURNIX_MERGE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: read
+      - name: Delete the published release branch
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          RELEASE_APP: ${{ vars.TURNIX_RELEASE_APP_LOGIN }}
+        run: python3 scripts/promote_release.py cleanup "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$RELEASE_APP"

@@ -1,6 +1,13 @@
 # Changelog
 
-## 0.5.0 (unreleased)
+## 0.5.1 (unreleased)
+
+### Fixed
+
+- Remove the merged release branch through the release App after publishing
+  the version tag from `main`.
+
+## 0.5.0 — 2026-12-02
 
 ### Added
 
