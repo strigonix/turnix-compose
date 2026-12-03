@@ -58,47 +58,33 @@ el archivo en la ruta indicada dentro del contenedor.
 
 ## Arranque normal
 
-Con las cuentas de MariaDB ya preparadas, ejecuta desde Turnix Compose:
+Tras rellenar los archivos de entorno, arranca los servicios:
 
 ```sh
-docker compose --env-file .env --env-file versions.env up -d
+docker compose --env-file .env --env-file versions.env up -d --wait
 ```
 
-Compose espera a que MariaDB esté disponible. Después, `turnix-migrate`
-usa la misma imagen seleccionada para Turnix y aplica las revisiones
-pendientes de esquema y de datos BOE. Turnix y Admin esperan a que termine
-con código cero. Si la migración falla, corrige el motivo que indiquen sus
-logs y repite el mismo arranque.
+Compose arranca MariaDB, crea las cuentas de ejecución y migración, aplica
+el esquema y carga el histórico BOE. Después concede los permisos de
+Admin sobre sus tablas y columnas. Si habilitas el perfil BOE, también
+crea la cuenta de solo lectura antes de arrancar el publicador. Las tareas
+de aprovisionamiento leen los mismos archivos de entorno que los servicios.
+Se pueden reintentar sobre el mismo volumen y conservan la contraseña de
+las cuentas existentes. Para rotarla, actualiza la cuenta en MariaDB y
+su archivo de entorno de forma coordinada.
 
-```sh
-docker compose --env-file .env --env-file versions.env logs turnix-migrate
-```
+MariaDB usa la red del proyecto Compose y no publica ningún puerto en
+el host. En un volumen nuevo, MariaDB restringe root a su socket local.
+Solo las tareas de aprovisionamiento comparten ese socket y reciben la
+contraseña de root.
 
-### Primera instalación con una base vacía
-
-1. Arranca MariaDB y entra con la cuenta propietaria. Crea las cuentas de
-   ejecución y migración con sus respectivas contraseñas y
-   [permisos](https://github.com/strigonix/turnix/blob/main/README.es.md#cuentas-de-base-de-datos-y-migraciones).
-
-   ```sh
-   docker compose --env-file .env --env-file versions.env up -d --wait db
-   docker compose --env-file .env --env-file versions.env exec db mariadb -u root -p
-   ```
-
-2. Arranca Turnix. Su dependencia de migración instala el esquema y carga
-   el archivo BOE automáticamente.
-
-   ```sh
-   docker compose --env-file .env --env-file versions.env up -d --wait turnix
-   ```
-
-3. Con las tablas ya creadas, prepara la cuenta y los
-   [permisos de Turnix Admin](https://github.com/strigonix/turnix-admin/blob/main/README.es.md#permisos-de-mariadb).
-   Ahora usa el arranque normal para levantar todo el conjunto.
+Si el arranque falla, consulta los logs de `turnix-db-provision`,
+`turnix-migrate`, `turnix-admin-db-provision` o
+`turnix-publisher-db-provision` según la etapa que haya fallado.
+Corrige la configuración y repite el arranque.
 
 Los puertos publicados escuchan en loopback. Accede a Admin mediante un
-proxy HTTPS privado. El aprovisionamiento de las cuentas solo se hace una
-vez. Conserva los volúmenes de MariaDB y el archivo BOE durante las
+proxy HTTPS privado. Conserva los volúmenes de MariaDB y el archivo BOE durante las
 actualizaciones.
 
 ## Publicador opcional del histórico BOE
@@ -106,7 +92,7 @@ actualizaciones.
 El publicador abre una PR firmada desde `migrations/*` a `development`
 y la fusiona con squash al pasar los checks para las revisiones BOE
 confirmadas. En el arranque normal queda deshabilitado. Para activarlo,
-prepara una cuenta MariaDB de solo lectura, instala la App publicadora en
+configura las credenciales de MariaDB de solo lectura, instala la App publicadora en
 el repositorio Turnix de destino y guarda su clave PEM y la clave SSH de
 firma en ficheros locales. Copia y completa su archivo de entorno:
 
