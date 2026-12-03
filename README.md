@@ -44,7 +44,7 @@ chmod 600 .env .env.mariadb .env.turnix .env.turnix-migrate .env.turnix-admin ve
 | File | Used by | Required changes |
 | --- | --- | --- |
 | `.env` and `versions.env` | Compose interpolation | Select image tags and, if needed, adjust the published host ports or BOE volume. |
-| `.env.mariadb` | MariaDB | Set a distinct root password and choose the schema name. |
+| `.env.mariadb` | MariaDB and account provisioning | Set a distinct root password and choose the schema name. |
 | `.env.turnix` | Turnix runtime | Set `TURNIX_DB_HOST=db` and enter the DML-only account and password. Add an owner token for the public website if needed. |
 | `.env.turnix-admin` | Turnix Admin | Set `TURNIX_ADMIN_DB_HOST=db`, `TURNIX_ADMIN_HOST=0.0.0.0` and `TURNIX_ADMIN_SECURE_COOKIE=true`. Set the separate database and console passwords. Keep the container port at `8010`. |
 | `.env.turnix-migrate` | One-time Turnix migration | Set `TURNIX_DB_HOST=db` and enter the dedicated migration account and password. |
@@ -66,40 +66,29 @@ docker compose --env-file .env --env-file versions.env config --quiet
 
 ## Start the stack
 
-Once the MariaDB accounts have been provisioned, start everything normally:
+After filling in the environment files, start the services:
 
 ```sh
-docker compose --env-file .env --env-file versions.env up -d
+docker compose --env-file .env --env-file versions.env up -d --wait
 ```
 
-Compose waits for MariaDB to be healthy, then starts `turnix-migrate` using
-the same Turnix image as the API. It applies pending schema and BOE revisions
-using `.env.turnix-migrate` and exits. Both applications wait for successful
-completion. If migration fails, inspect the startup job's logs, resolve the
-error and run the same `up` command again.
+Compose starts MariaDB, creates the runtime and migration accounts, applies
+the schema and seeds the BOE history, then assigns Admin's table and column
+grants. With the BOE publisher profile enabled, Compose also creates its
+read-only account before starting the publisher. The provisioners read
+the same environment files as the services. Provisioning can be retried
+against the existing volume and keeps passwords of existing accounts
+intact. Rotate an existing account in MariaDB and update its environment
+file together.
 
-### First installation with an empty database
+MariaDB uses the project's Compose network and publishes no host port.
+On a fresh volume, MariaDB restricts root to its local socket. Only the
+one-shot provisioners share that socket and receive the database root
+password.
 
-1. Start MariaDB and connect with the database owner. Create the runtime and
-   migration accounts following the
-   [Turnix database account setup](https://github.com/strigonix/turnix#database-accounts).
-
-   ```sh
-   docker compose --env-file .env --env-file versions.env up -d --wait db
-   docker compose --env-file .env --env-file versions.env exec db mariadb -u root -p
-   ```
-
-2. Start Turnix. Compose applies the schema and loads the bundled BOE
-   archive automatically.
-
-   ```sh
-   docker compose --env-file .env --env-file versions.env up -d --wait turnix
-   ```
-
-3. Create Admin's database account and grant access to the tables now
-   present, as shown in the
-   [Turnix Admin README](https://github.com/strigonix/turnix-admin#database-privileges).
-   Run the normal `up -d` command above to start the full stack.
+If startup fails, check `turnix-db-provision`, `turnix-migrate`,
+`turnix-admin-db-provision` or `turnix-publisher-db-provision` logs for the
+stage that failed. Correct the configuration and run the same command.
 
 The published ports bind to loopback. Serve Admin through a private HTTPS
 reverse proxy for secure login cookies. To enable the public Turnix
@@ -112,7 +101,7 @@ database and BOE archive volumes during upgrades.
 The publisher opens a signed `migrations/*` PR against `development`
 and squashes its confirmed BOE revisions after the required checks pass.
 The standard stack starts with the publisher disabled. To enable it,
-prepare its read-only MariaDB account, install the publisher App in the
+set the read-only MariaDB credentials, install the publisher App in the
 target Turnix repository, and keep the App key and SSH signing key in
 local secret files. Copy and complete its environment file:
 

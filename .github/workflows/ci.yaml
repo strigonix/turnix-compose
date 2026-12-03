@@ -80,12 +80,12 @@ jobs:
           compose=(docker compose --env-file .env --env-file versions.env.example)
           "${compose[@]}" config --quiet
           services=$("${compose[@]}" config --services | LC_ALL=C sort)
-          diff -u <(printf '%s\n' db turnix turnix-admin turnix-migrate) - <<< "$services"
+          diff -u <(printf '%s\n' db turnix turnix-admin turnix-admin-db-provision turnix-db-provision turnix-migrate) - <<< "$services"
           printf '\nCOMPOSE_PROFILES=boe-publisher\n' >> .env
           "${compose[@]}" config --quiet
           services=$("${compose[@]}" config --services | LC_ALL=C sort)
-          diff -u <(printf '%s\n' db turnix turnix-admin turnix-boe-publisher turnix-migrate) - <<< "$services"
-          python3 -m compileall -q publisher scripts tests
+          diff -u <(printf '%s\n' db turnix turnix-admin turnix-admin-db-provision turnix-boe-publisher turnix-db-provision turnix-migrate turnix-publisher-db-provision) - <<< "$services"
+          python3 -m compileall -q bootstrap publisher scripts tests
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
           version: 0.13.7
