@@ -210,8 +210,9 @@ deployer before the workflow can update production.
 - For a release, run **Prepare release promotion** on `main`. The shared
   `strigonix-releases` App dates the changelog and opens a `release/<version>`
   pull request. Approve it on GitHub and use **Create a merge commit**.
-  **Publish** checks the merged tree and creates the Compose version tag.
-  You can run **Publish** manually on `main` to retry the same commit.
+  **Publish** checks the merged tree, creates the Compose version tag and uses
+  the App to remove the published release branch. You can run **Publish**
+  manually on `main` to retry the same commit.
 - Open critical `hotfix/**` pull requests from this repository against
   `main` and merge with squash. Use a separate feature PR for the
   corresponding update to `development` if needed.

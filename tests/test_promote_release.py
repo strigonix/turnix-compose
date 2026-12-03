@@ -22,6 +22,49 @@ UNRELEASED_072 = (
 REPO = "strigonix/turnix-compose"
 
 
+@pytest.mark.parametrize(
+    ("merge_matches", "branch_sha", "deleted"),
+    [
+        (True, "reviewed", True),
+        (True, "moved", False),
+        (True, None, False),
+        (False, "reviewed", False),
+    ],
+)
+def test_cleanup_targets_the_release_that_published_main(
+    monkeypatch: pytest.MonkeyPatch, merge_matches: bool, branch_sha: str | None, deleted: bool
+) -> None:
+    api_root = f"repos/{REPO}"
+    branch = "release/0.5.0"
+    delete_ref = f"{api_root}/git/refs/heads/{branch}"
+    app = "strigonix-releases[bot]"
+    calls = []
+
+    def api(resource: str, *, method: str = "GET") -> Any:
+        calls.append((resource, method))
+        if resource == f"{api_root}/commits/published/pulls":
+            return [{"number": 2, "merge_commit_sha": "published" if merge_matches else "other"}]
+        if resource == f"{api_root}/pulls/2":
+            return {
+                "merged": True,
+                "merge_commit_sha": "published",
+                "user": {"login": app},
+                "base": {"ref": "main"},
+                "head": {"ref": branch, "repo": {"full_name": REPO}, "sha": "reviewed"},
+            }
+        if resource == f"{api_root}/git/matching-refs/heads/{branch}":
+            return [{"ref": f"refs/heads/{branch}", "object": {"sha": branch_sha}}] if branch_sha else []
+        assert resource == delete_ref and method == "DELETE"
+
+    monkeypatch.setattr(promotion, "github", api)
+    promotion.cleanup(REPO, "published", app)
+    assert [resource for resource, method in calls if method == "DELETE"] == (
+        [delete_ref] if deleted else []
+    )
+    if not merge_matches:
+        assert len(calls) == 1
+
+
 def run_git(*args: str, data: bytes | None = None) -> str:
     return subprocess.check_output(["git", *args], input=data).decode().strip()
 
