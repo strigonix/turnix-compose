@@ -194,8 +194,9 @@ clave privada y clave de host verificada con los secretos
 - Ejecuta **Prepare release promotion** en `main`. La App
   `strigonix-releases` fecha el changelog y abre la PR de `release/<versión>`.
   Apruébala en GitHub y usa **Create a merge commit**. **Publish** valida el
-  merge y crea el tag de Compose. Puedes relanzarlo manualmente en
-  `main` para volver a publicar el mismo commit.
+  merge, crea el tag de Compose y usa la App para borrar la rama de release
+  publicada. Puedes relanzarlo manualmente en `main` para reintentar el mismo
+  commit.
 - Abre los hotfixes críticos desde `hotfix/**` del propio repositorio hacia
   `main` y fusiónalos con squash. Si hace falta, lleva el cambio a
   `development` por una PR de feature.

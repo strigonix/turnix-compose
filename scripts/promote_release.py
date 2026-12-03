@@ -240,13 +240,22 @@ def prepare(repo: str) -> str:
     ]
 
 
-def cleanup(repo: str, number: int, release_app: str) -> None:
-    pull = github(f"repos/{repo}/pulls/{number}")
+def cleanup(repo: str, published_sha: str, release_app: str) -> None:
+    if not release_app:
+        raise ValueError("Set TURNIX_RELEASE_APP_LOGIN before cleaning up a release.")
+    api = f"repos/{repo}"
+    pulls = github(f"{api}/commits/{published_sha}/pulls")
+    numbers = [item["number"] for item in pulls if item["merge_commit_sha"] == published_sha]
+    if not numbers:
+        return
+    if len(numbers) != 1:
+        raise ValueError("The published commit matched more than one pull request.")
+    pull = github(f"{api}/pulls/{numbers[0]}")
     head = pull["head"]
     branch = head["ref"]
     if (
-        not release_app
-        or not pull["merged"]
+        not pull["merged"]
+        or pull["merge_commit_sha"] != published_sha
         or pull["base"]["ref"] != "main"
         or (head["repo"] or {}).get("full_name") != repo
         or pull["user"]["login"].casefold() != release_app.casefold()
@@ -256,7 +265,7 @@ def cleanup(repo: str, number: int, release_app: str) -> None:
     version_tuple(branch.removeprefix("release/"))
     branch_ref = release_ref(repo, branch)
     if branch_ref and branch_ref["object"]["sha"] == head["sha"]:
-        github(f"repos/{repo}/git/refs/heads/{branch}", method="DELETE")
+        github(f"{api}/git/refs/heads/{branch}", method="DELETE")
 
 
 def main() -> None:
@@ -274,7 +283,7 @@ def main() -> None:
     preview_command.add_argument("--main", default=MAIN)
     cleanup_command = commands.add_parser("cleanup")
     cleanup_command.add_argument("repository")
-    cleanup_command.add_argument("number", type=int)
+    cleanup_command.add_argument("published_sha")
     cleanup_command.add_argument("release_app")
     args = parser.parse_args()
     try:
@@ -290,7 +299,7 @@ def main() -> None:
                 require_new_version(version, args.main)
                 print(promotion_tree(args.main, args.development, datetime.now(UTC).date()))
         else:
-            cleanup(args.repository, args.number, args.release_app)
+            cleanup(args.repository, args.published_sha, args.release_app)
     except subprocess.CalledProcessError as error:
         raise SystemExit(error.stderr or str(error)) from error
     except (KeyError, OSError, ValueError) as error:
